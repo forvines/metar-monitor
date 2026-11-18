@@ -84,7 +84,12 @@ class METARAPIClient:
                 # Create request with timeout
                 req = urllib.request.Request(url)
                 response = urllib.request.urlopen(req, timeout=self.timeout)
-                
+
+                # AviationWeather.gov returns 204 when no observations/forecasts exist.
+                if response.status == 204:
+                    logger.info("API returned no data (HTTP 204)")
+                    return []
+
                 # Read and parse the response
                 data = response.read()
                 json_data = json.loads(data)
@@ -97,7 +102,17 @@ class METARAPIClient:
                 return json_data
                 
             except HTTPError as e:
-                logger.warning("HTTP error occurred: %s - %s", e.code, e.reason)
+                detail = e.read().decode("utf-8", errors="replace").strip()
+                logger.warning("HTTP error occurred: %s - %s%s",
+                               e.code, e.reason,
+                               f" - {detail[:500]}" if detail else "")
+                # Invalid requests/auth errors will not succeed on retry.
+                # Retry rate limits, request timeouts, and server-side failures.
+                if 400 <= e.code < 500 and e.code not in (408, 429):
+                    raise APIRequestFailed(
+                        f"Non-retryable HTTP {e.code} for URL: {url}"
+                        + (f" - {detail[:500]}" if detail else "")
+                    ) from e
                 last_exception = e
             except URLError as e:
                 logger.warning("URL error occurred: %s", e.reason)
@@ -183,7 +198,8 @@ class METARAPIClient:
         
         Args:
             airport_ids: List of airport ICAO identifiers
-            hours: Number of hours of data to retrieve
+            hours: Legacy argument, ignored by the TAF endpoint. Forecast-hour
+                selection is handled locally by taf_processor.py.
             
         Returns:
             List of TAF data dictionaries
@@ -195,7 +211,8 @@ class METARAPIClient:
         airport_ids_str = ",".join(airport_ids)
         
         # Build the URL
-        url = f"{self.base_taf_url}?ids={airport_ids_str}&format=json&hours={hours}"
+        # TAF does not support the METAR-only "hours" query parameter.
+        url = f"{self.base_taf_url}?ids={airport_ids_str}&format=json"
         
         logger.info("Fetching TAF data for %d airports: %s",
                    len(airport_ids), ", ".join([x for x in airport_ids]))
