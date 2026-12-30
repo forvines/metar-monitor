@@ -297,7 +297,19 @@ Add this line:
 */5 * * * * /home/forvines/Projects/metar_monitor/update.sh
 ```
 
-Push to `origin/main` and the Pi will pull changes and restart within 5 minutes. Check `~/Projects/metar_monitor/logs/update.log` for update history.
+The cron job checks `origin/main` every five minutes and updates only a checked-out `main` branch by fast-forward. Git conflicts or local commits stop the update without a restart; the script does not stash, reset, or overwrite local config or airport visit history. A fetch failure also stops the update, rather than trusting an old remote-tracking SHA.
+
+Check `~/Projects/metar_monitor/logs/update.log` for distinct checkout and restart results. A failed restart (or a service that is not active immediately afterwards) leaves the target revision pending, so a later successful check retries even when Git is already current. The script uses `flock` (included in Raspberry Pi OS/util-linux) to prevent overlapping runs and stores its receipts under the checkout’s Git directory:
+- `metar-update.pending`: target revision awaiting successful restart.
+- `metar-update.applied`: revision for which a restart succeeded and systemd reported active.
+
+A successful receipt establishes the immediate systemd result, not long-term application or hardware health. When first installing this revised updater via the old script, verify the checked-out revision, service status and logs instead of relying on the old success message.
+
+The updater regression tests use disposable local Git repositories and simulated systemctl commands, with no Raspberry Pi hardware or network required:
+
+```bash
+python3 -m unittest discover -s tests -p 'test_update.py' -v
+```
 
 ## Automatic Airport Visit Tracking
 
